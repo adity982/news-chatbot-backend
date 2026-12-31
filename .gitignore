@@ -1,1 +1,11 @@
-node_modules
+node_modules/
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+abc/
+abcd/
+.env
+.env.*
+!.env.example
+debug_*.html
