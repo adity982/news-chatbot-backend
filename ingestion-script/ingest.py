@@ -14,8 +14,9 @@ NEWS_API_KEY = os.getenv("NEWS_API_KEY")
 if not JINA_API_KEY or not NEWS_API_KEY:
     raise ValueError("JINA_API_KEY or NEWS_API_KEY not found in .env file")
 
-qdrant_client = QdrantClient(host="localhost", port=6333)
-# The old jina_client initialization is removed
+# Use the same Qdrant instance as the API server (QDRANT_URL), defaulting to a local one.
+qdrant_client = QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"))
+REQUEST_TIMEOUT = 30  # seconds; never hang forever on NewsAPI or Jina
 
 COLLECTION_NAME = "news_articles"
 VECTOR_SIZE = 768
@@ -26,7 +27,7 @@ try:
     print(f"Collection '{COLLECTION_NAME}' already exists.")
 except Exception:
     print(f"Creating collection '{COLLECTION_NAME}'...")
-    qdrant_client.recreate_collection(
+    qdrant_client.create_collection(
         collection_name=COLLECTION_NAME,
         vectors_config=models.VectorParams(size=VECTOR_SIZE, distance=models.Distance.COSINE),
     )
@@ -35,10 +36,14 @@ except Exception:
 # --- 3. DATA FETCHING & CHUNKING (from NewsAPI) ---
 def get_and_chunk_articles(article_count=50):
     # The new line to search for AI articles:
-    url = f"https://newsapi.org/v2/everything?q=AI&pageSize={article_count}&apiKey={NEWS_API_KEY}"
-    
-    print(f"Fetching articles from NewsAPI...")
-    response = requests.get(url)
+    print("Fetching articles from NewsAPI...")
+    # Send the key in a header so it never lands in logs or proxies as part of a URL.
+    response = requests.get(
+        "https://newsapi.org/v2/everything",
+        params={"q": "AI", "pageSize": article_count},
+        headers={"X-Api-Key": NEWS_API_KEY},
+        timeout=REQUEST_TIMEOUT,
+    )
     data = response.json()
 
     if data.get("status") != "ok":
@@ -63,6 +68,10 @@ def get_and_chunk_articles(article_count=50):
         
     return all_chunks
 
+def chunk_id(chunk: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"news-chunk:{chunk}"))
+
+
 # --- 4. EMBEDDING & STORAGE (Corrected Version) ---
 def embed_and_store(chunks):
     print("\nGenerating embeddings with Jina...")
@@ -78,7 +87,7 @@ def embed_and_store(chunks):
         "model": "jina-embeddings-v2-base-en"
     }
     
-    response = requests.post(jina_api_url, headers=headers, json=json_data)
+    response = requests.post(jina_api_url, headers=headers, json=json_data, timeout=REQUEST_TIMEOUT)
     response_data = response.json()
 
     if 'data' not in response_data:
@@ -88,7 +97,13 @@ def embed_and_store(chunks):
     # --- End of fix ---
 
     print("Storing embeddings in Qdrant...")
-    qdrant_client.upsert(collection_name=COLLECTION_NAME, points=[models.PointStruct(id=str(uuid.uuid4()), vector=embedding, payload={"text": chunk}) for chunk, embedding in zip(chunks, embeddings)], wait=True)
+    # Derive each point id from its text so re-running the script updates
+    # existing chunks instead of storing duplicates.
+    points = [
+        models.PointStruct(id=chunk_id(chunk), vector=embedding, payload={"text": chunk})
+        for chunk, embedding in zip(chunks, embeddings)
+    ]
+    qdrant_client.upsert(collection_name=COLLECTION_NAME, points=points, wait=True)
     print(f"\nSuccessfully stored {len(chunks)} chunks in Qdrant.")
 
 # --- 5. EXECUTION ---

@@ -1,15 +1,16 @@
 {
   "name": "news-chatbot-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "RAG news chatbot API: Jina embeddings, Qdrant retrieval, Gemini answers, Redis chat history.",
+  "main": "src/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "nodemon src/index.js"
+    "start": "node src/index.js",
+    "dev": "nodemon src/index.js",
+    "test": "node --test"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "Aditya Datta",
+  "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
